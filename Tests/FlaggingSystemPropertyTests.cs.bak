@@ -1,0 +1,207 @@
+using FsCheck;
+using FsCheck.NUnit;
+using NUnit.Framework;
+using Minesweeper.Models;
+
+namespace Minesweeper.Tests
+{
+    /// <summary>
+    /// Property-based tests for flagging system functionality
+    /// Feature: minesweeper-game, Property 8: Flag Toggle Round-Trip
+    /// </summary>
+    [TestFixture]
+    public class FlaggingSystemPropertyTests
+    {
+        [Test]
+        public void FlagToggleRoundTrip_Property()
+        {
+            // Property 8: Flag Toggle Round-Trip
+            // For any unrevealed cell, right-clicking to add a flag then right-clicking 
+            // again should return the cell to its original unflagged state.
+            // Validates: Requirements 3.1, 3.2
+
+            var property = Prop.ForAll<int, int, int>((rows, cols, mineCount) =>
+            {
+                // Constrain to reasonable board sizes (3x3 minimum, 8x8 maximum for performance)
+                var constrainedRows = Math.Max(3, Math.Min(8, Math.Abs(rows)));
+                var constrainedCols = Math.Max(3, Math.Min(8, Math.Abs(cols)));
+                
+                // Constrain mine count to valid range (1 to half the total cells)
+                var totalCells = constrainedRows * constrainedCols;
+                var maxMines = Math.Max(1, totalCells / 2);
+                var constrainedMineCount = Math.Max(1, Math.Min(maxMines, Math.Abs(mineCount)));
+                
+                var board = new Board(constrainedRows, constrainedCols);
+                
+                // Place mines and calculate adjacent counts
+                board.PlaceMines(constrainedMineCount);
+                board.CalculateAdjacentMineCounts();
+                
+                // Find an unrevealed cell to test flag toggle
+                bool foundUnrevealedCell = false;
+                bool roundTripWorks = true;
+                
+                for (int row = 0; row < constrainedRows && !foundUnrevealedCell; row++)
+                {
+                    for (int col = 0; col < constrainedCols && !foundUnrevealedCell; col++)
+                    {
+                        var cell = board[row, col];
+                        if (!cell.IsRevealed)
+                        {
+                            foundUnrevealedCell = true;
+                            
+                            // Capture initial state
+                            bool initialFlagState = cell.IsFlagged;
+                            bool initialRevealedState = cell.IsRevealed;
+                            bool initialHasMine = cell.HasMine;
+                            int initialAdjacentCount = cell.AdjacentMineCount;
+                            
+                            // First toggle - should add flag
+                            bool firstToggle = board.ToggleFlag(row, col);
+                            bool flaggedAfterFirst = board[row, col].IsFlagged;
+                            
+                            // Second toggle - should remove flag (round-trip)
+                            bool secondToggle = board.ToggleFlag(row, col);
+                            bool flaggedAfterSecond = board[row, col].IsFlagged;
+                            
+                            // Verify other properties remain unchanged
+                            bool revealedAfterRoundTrip = board[row, col].IsRevealed;
+                            bool hasMineAfterRoundTrip = board[row, col].HasMine;
+                            int adjacentCountAfterRoundTrip = board[row, col].AdjacentMineCount;
+                            
+                            // Third toggle - should add flag again
+                            bool thirdToggle = board.ToggleFlag(row, col);
+                            bool flaggedAfterThird = board[row, col].IsFlagged;
+                            
+                            // Fourth toggle - should remove flag again
+                            bool fourthToggle = board.ToggleFlag(row, col);
+                            bool flaggedAfterFourth = board[row, col].IsFlagged;
+                            
+                            roundTripWorks = firstToggle && flaggedAfterFirst &&
+                                           secondToggle && !flaggedAfterSecond &&
+                                           thirdToggle && flaggedAfterThird &&
+                                           fourthToggle && !flaggedAfterFourth &&
+                                           flaggedAfterSecond == initialFlagState &&
+                                           flaggedAfterFourth == initialFlagState &&
+                                           revealedAfterRoundTrip == initialRevealedState &&
+                                           hasMineAfterRoundTrip == initialHasMine &&
+                                           adjacentCountAfterRoundTrip == initialAdjacentCount;
+                        }
+                    }
+                }
+                
+                // If no unrevealed cells found, the test is vacuously true
+                return !foundUnrevealedCell || roundTripWorks;
+            });
+
+            return $1;`r`n        }
+
+        [Test]
+        public void RemainingMineCountAccuracy_Property()
+        {
+            // Property 9: Remaining Mine Count Accuracy
+            // For any game state, the displayed remaining mine count should equal 
+            // the total mines minus the number of flags placed.
+            // Validates: Requirements 3.5, 5.6
+
+            var property = Prop.ForAll<int, int, int>((rows, cols, mineCount) =>
+            {
+                // Constrain to reasonable board sizes (3x3 minimum, 8x8 maximum for performance)
+                var constrainedRows = Math.Max(3, Math.Min(8, Math.Abs(rows)));
+                var constrainedCols = Math.Max(3, Math.Min(8, Math.Abs(cols)));
+                
+                // Constrain mine count to valid range (1 to half the total cells)
+                var totalCells = constrainedRows * constrainedCols;
+                var maxMines = Math.Max(1, totalCells / 2);
+                var constrainedMineCount = Math.Max(1, Math.Min(maxMines, Math.Abs(mineCount)));
+                
+                var board = new Board(constrainedRows, constrainedCols);
+                
+                // Place mines and calculate adjacent counts
+                board.PlaceMines(constrainedMineCount);
+                board.CalculateAdjacentMineCounts();
+                
+                // Initial state: no flags, remaining count should equal total mine count
+                int initialRemainingCount = board.GetRemainingMineCount();
+                int initialFlagCount = board.GetFlagCount();
+                bool initialStateCorrect = initialRemainingCount == board.TotalMineCount && 
+                                         initialFlagCount == 0;
+                
+                // Find some unrevealed cells to flag
+                var unrevealedCells = new List<(int row, int col)>();
+                for (int row = 0; row < constrainedRows; row++)
+                {
+                    for (int col = 0; col < constrainedCols; col++)
+                    {
+                        if (!board[row, col].IsRevealed)
+                        {
+                            unrevealedCells.Add((row, col));
+                        }
+                    }
+                }
+                
+                bool accuracyMaintained = true;
+                int expectedFlagCount = 0;
+                
+                // Flag some cells and verify remaining count accuracy
+                int cellsToFlag = Math.Min(5, unrevealedCells.Count); // Flag up to 5 cells
+                for (int i = 0; i < cellsToFlag; i++)
+                {
+                    var (row, col) = unrevealedCells[i];
+                    
+                    // Flag the cell
+                    bool flagged = board.ToggleFlag(row, col);
+                    if (flagged)
+                    {
+                        expectedFlagCount++;
+                        
+                        // Verify counts are accurate
+                        int actualFlagCount = board.GetFlagCount();
+                        int actualRemainingCount = board.GetRemainingMineCount();
+                        int expectedRemainingCount = board.TotalMineCount - expectedFlagCount;
+                        
+                        if (actualFlagCount != expectedFlagCount || 
+                            actualRemainingCount != expectedRemainingCount)
+                        {
+                            accuracyMaintained = false;
+                            break;
+                        }
+                    }
+                }
+                
+                // Unflag some cells and verify accuracy is maintained
+                if (accuracyMaintained && cellsToFlag > 0)
+                {
+                    int cellsToUnflag = Math.Min(2, cellsToFlag); // Unflag up to 2 cells
+                    for (int i = 0; i < cellsToUnflag; i++)
+                    {
+                        var (row, col) = unrevealedCells[i];
+                        
+                        // Unflag the cell
+                        bool unflagged = board.ToggleFlag(row, col);
+                        if (unflagged)
+                        {
+                            expectedFlagCount--;
+                            
+                            // Verify counts are accurate
+                            int actualFlagCount = board.GetFlagCount();
+                            int actualRemainingCount = board.GetRemainingMineCount();
+                            int expectedRemainingCount = board.TotalMineCount - expectedFlagCount;
+                            
+                            if (actualFlagCount != expectedFlagCount || 
+                                actualRemainingCount != expectedRemainingCount)
+                            {
+                                accuracyMaintained = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+                
+                return initialStateCorrect && accuracyMaintained;
+            });
+
+            return $1;`r`n        }
+    }
+}
+

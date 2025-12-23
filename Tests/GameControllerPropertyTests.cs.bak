@@ -1,0 +1,335 @@
+using FsCheck;
+using FsCheck.NUnit;
+using NUnit.Framework;
+using Minesweeper.Models;
+using Minesweeper.Controllers;
+
+namespace Minesweeper.Tests
+{
+    /// <summary>
+    /// Property-based tests for GameController functionality
+    /// Feature: minesweeper-game, Property 14: Reset Preserves Configuration
+    /// Feature: minesweeper-game, Property 15: Reset Restores Playing State
+    /// </summary>
+    [TestFixture]
+    public class GameControllerPropertyTests
+    {
+        [Test]
+        public void ResetPreservesConfiguration_Property()
+        {
+            // Property 14: Reset Preserves Configuration
+            // For any game with specific difficulty settings, resetting should create 
+            // a new board with identical dimensions and mine count.
+            // Validates: Requirements 6.1
+
+            var property = Prop.ForAll<int>((difficultyIndex) =>
+            {
+                // Use predefined difficulty levels to ensure valid configurations
+                var difficulties = new[] 
+                { 
+                    DifficultyLevel.Beginner, 
+                    DifficultyLevel.Intermediate, 
+                    DifficultyLevel.Expert 
+                };
+                
+                var difficulty = difficulties[Math.Abs(difficultyIndex) % difficulties.Length];
+                
+                // Create game controller and start new game
+                var gameController = new GameController();
+                gameController.StartNewGame(difficulty);
+                
+                // Capture original configuration
+                var originalGameModel = gameController.GameModel;
+                if (originalGameModel?.Board == null)
+                    return false;
+                
+                int originalRows = originalGameModel.Board.Rows;
+                int originalCols = originalGameModel.Board.Cols;
+                int originalMineCount = originalGameModel.Board.TotalMineCount;
+                var originalDifficulty = gameController.CurrentDifficulty;
+                
+                // Verify original configuration matches expected difficulty
+                bool originalConfigCorrect = 
+                    originalRows == difficulty.Rows &&
+                    originalCols == difficulty.Cols &&
+                    originalDifficulty.Rows == difficulty.Rows &&
+                    originalDifficulty.Cols == difficulty.Cols &&
+                    originalDifficulty.MineCount == difficulty.MineCount;
+                
+                // Make some game actions to change state (simulate gameplay)
+                // Try to reveal a cell if possible
+                if (originalGameModel.Board.Rows > 0 && originalGameModel.Board.Cols > 0)
+                {
+                    gameController.HandleCellClick(0, 0); // This will place mines and reveal a cell
+                }
+                
+                // Reset the game
+                gameController.ResetGame();
+                
+                // Capture new configuration after reset
+                var newGameModel = gameController.GameModel;
+                if (newGameModel?.Board == null)
+                    return false;
+                
+                int newRows = newGameModel.Board.Rows;
+                int newCols = newGameModel.Board.Cols;
+                int newMineCount = newGameModel.Board.TotalMineCount;
+                var newDifficulty = gameController.CurrentDifficulty;
+                
+                // Verify configuration is preserved after reset
+                bool configurationPreserved = 
+                    newRows == originalRows &&
+                    newCols == originalCols &&
+                    newDifficulty.Rows == originalDifficulty.Rows &&
+                    newDifficulty.Cols == originalDifficulty.Cols &&
+                    newDifficulty.MineCount == originalDifficulty.MineCount;
+                
+                // Verify the new board matches the difficulty specification
+                bool newConfigCorrect = 
+                    newRows == difficulty.Rows &&
+                    newCols == difficulty.Cols &&
+                    newDifficulty.Rows == difficulty.Rows &&
+                    newDifficulty.Cols == difficulty.Cols &&
+                    newDifficulty.MineCount == difficulty.MineCount;
+                
+                // Verify that the board is actually new (different object)
+                bool isDifferentBoard = !ReferenceEquals(originalGameModel.Board, newGameModel.Board);
+                
+                // Verify that all cells are in initial state (unrevealed, unflagged)
+                bool allCellsInitial = true;
+                for (int row = 0; row < newRows; row++)
+                {
+                    for (int col = 0; col < newCols; col++)
+                    {
+                        var cell = newGameModel.Board[row, col];
+                        if (cell.IsRevealed || cell.IsFlagged)
+                        {
+                            allCellsInitial = false;
+                            break;
+                        }
+                    }
+                    if (!allCellsInitial) break;
+                }
+                
+                return originalConfigCorrect && configurationPreserved && 
+                       newConfigCorrect && isDifferentBoard && allCellsInitial;
+            });
+
+            return $1;`r`n        }
+
+        [Test]
+        public void ResetPreservesConfiguration_WithDifferentDifficulty_Property()
+        {
+            // Additional test for reset with different difficulty
+            // Property 14: Reset Preserves Configuration (with difficulty change)
+            // For any game, resetting with a different difficulty should create 
+            // a new board with the new difficulty's dimensions and mine count.
+            // Validates: Requirements 6.1
+
+            var property = Prop.ForAll<int, int>((originalDifficultyIndex, newDifficultyIndex) =>
+            {
+                // Use predefined difficulty levels to ensure valid configurations
+                var difficulties = new[] 
+                { 
+                    DifficultyLevel.Beginner, 
+                    DifficultyLevel.Intermediate, 
+                    DifficultyLevel.Expert 
+                };
+                
+                var originalDifficulty = difficulties[Math.Abs(originalDifficultyIndex) % difficulties.Length];
+                var newDifficulty = difficulties[Math.Abs(newDifficultyIndex) % difficulties.Length];
+                
+                // Create game controller and start new game with original difficulty
+                var gameController = new GameController();
+                gameController.StartNewGame(originalDifficulty);
+                
+                // Capture original configuration
+                var originalGameModel = gameController.GameModel;
+                if (originalGameModel?.Board == null)
+                    return false;
+                
+                // Make some game actions to change state
+                if (originalGameModel.Board.Rows > 0 && originalGameModel.Board.Cols > 0)
+                {
+                    gameController.HandleCellClick(0, 0);
+                }
+                
+                // Reset the game with new difficulty
+                gameController.ResetGame(newDifficulty);
+                
+                // Capture new configuration after reset
+                var resetGameModel = gameController.GameModel;
+                if (resetGameModel?.Board == null)
+                    return false;
+                
+                int resetRows = resetGameModel.Board.Rows;
+                int resetCols = resetGameModel.Board.Cols;
+                var resetDifficulty = gameController.CurrentDifficulty;
+                
+                // Verify the new board matches the new difficulty specification
+                bool newConfigCorrect = 
+                    resetRows == newDifficulty.Rows &&
+                    resetCols == newDifficulty.Cols &&
+                    resetDifficulty.Rows == newDifficulty.Rows &&
+                    resetDifficulty.Cols == newDifficulty.Cols &&
+                    resetDifficulty.MineCount == newDifficulty.MineCount;
+                
+                // Verify that the board is actually new (different object)
+                bool isDifferentBoard = !ReferenceEquals(originalGameModel.Board, resetGameModel.Board);
+                
+                // Verify that all cells are in initial state (unrevealed, unflagged)
+                bool allCellsInitial = true;
+                for (int row = 0; row < resetRows; row++)
+                {
+                    for (int col = 0; col < resetCols; col++)
+                    {
+                        var cell = resetGameModel.Board[row, col];
+                        if (cell.IsRevealed || cell.IsFlagged)
+                        {
+                            allCellsInitial = false;
+                            break;
+                        }
+                    }
+                    if (!allCellsInitial) break;
+                }
+                
+                return newConfigCorrect && isDifferentBoard && allCellsInitial;
+            });
+
+            return $1;`r`n        }
+        [Test]
+        public void ResetRestoresPlayingState_Property()
+        {
+            // Property 15: Reset Restores Playing State
+            // For any completed game, resetting should change the game state back to playing.
+            // Validates: Requirements 6.2
+
+            var property = Prop.ForAll<int, int>((difficultyIndex, gameEndType) =>
+            {
+                // Use predefined difficulty levels to ensure valid configurations
+                var difficulties = new[] 
+                { 
+                    DifficultyLevel.Beginner, 
+                    DifficultyLevel.Intermediate, 
+                    DifficultyLevel.Expert 
+                };
+                
+                var difficulty = difficulties[Math.Abs(difficultyIndex) % difficulties.Length];
+                var endType = Math.Abs(gameEndType) % 2; // 0 = win, 1 = loss
+                
+                // Create game controller and start new game
+                var gameController = new GameController();
+                gameController.StartNewGame(difficulty);
+                
+                var gameModel = gameController.GameModel;
+                if (gameModel?.Board == null)
+                    return false;
+                
+                // Initially, game should be in playing state
+                bool initiallyPlaying = gameController.GetCurrentGameState() == GameState.Playing;
+                
+                // Force game to end state (win or loss)
+                if (endType == 0) // Win scenario
+                {
+                    // Reveal all non-mine cells to trigger victory
+                    for (int row = 0; row < gameModel.Board.Rows; row++)
+                    {
+                        for (int col = 0; col < gameModel.Board.Cols; col++)
+                        {
+                            var cell = gameModel.Board[row, col];
+                            if (!cell.HasMine)
+                            {
+                                cell.IsRevealed = true;
+                            }
+                        }
+                    }
+                    gameModel.UpdateGameState();
+                }
+                else // Loss scenario
+                {
+                    // Find and reveal a mine to trigger loss
+                    bool foundMine = false;
+                    for (int row = 0; row < gameModel.Board.Rows && !foundMine; row++)
+                    {
+                        for (int col = 0; col < gameModel.Board.Cols && !foundMine; col++)
+                        {
+                            var cell = gameModel.Board[row, col];
+                            if (cell.HasMine)
+                            {
+                                cell.IsRevealed = true;
+                                foundMine = true;
+                            }
+                        }
+                    }
+                    
+                    if (foundMine)
+                    {
+                        gameModel.UpdateGameState();
+                    }
+                    else
+                    {
+                        // If no mines found, place one and reveal it
+                        gameModel.Board.PlaceMines(1);
+                        gameModel.Board.CalculateAdjacentMineCounts();
+                        
+                        for (int row = 0; row < gameModel.Board.Rows; row++)
+                        {
+                            for (int col = 0; col < gameModel.Board.Cols; col++)
+                            {
+                                var cell = gameModel.Board[row, col];
+                                if (cell.HasMine)
+                                {
+                                    cell.IsRevealed = true;
+                                    break;
+                                }
+                            }
+                        }
+                        gameModel.UpdateGameState();
+                    }
+                }
+                
+                // Verify game is in completed state (won or lost)
+                var completedState = gameController.GetCurrentGameState();
+                bool gameIsCompleted = completedState == GameState.Won || completedState == GameState.Lost;
+                
+                // Reset the game
+                gameController.ResetGame();
+                
+                // Verify game state is back to playing
+                var resetState = gameController.GetCurrentGameState();
+                bool gameIsPlayingAfterReset = resetState == GameState.Playing;
+                
+                // Verify the game model is different (new instance)
+                var resetGameModel = gameController.GameModel;
+                bool isDifferentGameModel = !ReferenceEquals(gameModel, resetGameModel);
+                
+                // Verify first click hasn't been made yet
+                bool firstClickNotMade = !gameController.FirstClickMade;
+                
+                // Verify all cells are in initial state (unrevealed, unflagged)
+                bool allCellsInitial = true;
+                if (resetGameModel?.Board != null)
+                {
+                    for (int row = 0; row < resetGameModel.Board.Rows; row++)
+                    {
+                        for (int col = 0; col < resetGameModel.Board.Cols; col++)
+                        {
+                            var cell = resetGameModel.Board[row, col];
+                            if (cell.IsRevealed || cell.IsFlagged)
+                            {
+                                allCellsInitial = false;
+                                break;
+                            }
+                        }
+                        if (!allCellsInitial) break;
+                    }
+                }
+                
+                return initiallyPlaying && gameIsCompleted && gameIsPlayingAfterReset && 
+                       isDifferentGameModel && firstClickNotMade && allCellsInitial;
+            });
+
+            return $1;`r`n        }
+    }
+}
+

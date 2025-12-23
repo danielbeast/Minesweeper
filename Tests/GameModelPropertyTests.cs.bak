@@ -1,0 +1,517 @@
+using FsCheck;
+using FsCheck.NUnit;
+using NUnit.Framework;
+using Minesweeper.Models;
+
+namespace Minesweeper.Tests
+{
+    /// <summary>
+    /// Property-based tests for GameModel functionality
+    /// Feature: minesweeper-game, Property 10: Win Condition Detection
+    /// </summary>
+    [TestFixture]
+    public class GameModelPropertyTests
+    {
+        [Test]
+        public void WinConditionDetection_Property()
+        {
+            // Property 10: Win Condition Detection
+            // For any game board, when all non-mine cells are revealed, 
+            // the game state should change to won.
+            // Validates: Requirements 4.2
+
+            var property = Prop.ForAll<int, int, int>((rows, cols, mineCount) =>
+            {
+                // Constrain to reasonable board sizes (3x3 minimum, 8x8 maximum for performance)
+                var constrainedRows = Math.Max(3, Math.Min(8, Math.Abs(rows)));
+                var constrainedCols = Math.Max(3, Math.Min(8, Math.Abs(cols)));
+                
+                // Constrain mine count to valid range (1 to half the total cells)
+                var totalCells = constrainedRows * constrainedCols;
+                var maxMines = Math.Max(1, totalCells / 2);
+                var constrainedMineCount = Math.Max(1, Math.Min(maxMines, Math.Abs(mineCount)));
+                
+                var board = new Board(constrainedRows, constrainedCols);
+                
+                // Place mines and calculate adjacent counts
+                board.PlaceMines(constrainedMineCount);
+                board.CalculateAdjacentMineCounts();
+                
+                var gameModel = new GameModel(board);
+                
+                // Initially, game should not be won (no cells revealed)
+                bool initiallyNotWon = !gameModel.IsGameWon();
+                bool initialStateIsPlaying = gameModel.CurrentState == GameState.Playing;
+                
+                // Manually reveal all non-mine cells
+                for (int row = 0; row < constrainedRows; row++)
+                {
+                    for (int col = 0; col < constrainedCols; col++)
+                    {
+                        var cell = board[row, col];
+                        if (!cell.HasMine)
+                        {
+                            // Directly set the cell as revealed (bypassing game logic for this test)
+                            cell.IsRevealed = true;
+                        }
+                    }
+                }
+                
+                // Now the game should be won
+                bool gameIsWonAfterRevealingAllNonMines = gameModel.IsGameWon();
+                
+                // Update game state and verify it changes to Won
+                gameModel.UpdateGameState();
+                bool gameStateIsWon = gameModel.CurrentState == GameState.Won;
+                
+                // Game should not be lost (no mines were revealed)
+                bool gameIsNotLost = !gameModel.IsGameLost();
+                
+                // Verify that revealing a mine would make the game lost
+                // Find a mine cell and reveal it
+                bool mineRevealMakesGameLost = true;
+                for (int row = 0; row < constrainedRows; row++)
+                {
+                    for (int col = 0; col < constrainedCols; col++)
+                    {
+                        var cell = board[row, col];
+                        if (cell.HasMine && !cell.IsRevealed)
+                        {
+                            // Reveal the mine
+                            cell.IsRevealed = true;
+                            
+                            // Now game should be lost, not won
+                            bool gameIsLostAfterMineReveal = gameModel.IsGameLost();
+                            bool gameIsNotWonAfterMineReveal = !gameModel.IsGameWon();
+                            
+                            mineRevealMakesGameLost = gameIsLostAfterMineReveal && gameIsNotWonAfterMineReveal;
+                            
+                            // Reset the mine cell for consistency
+                            cell.IsRevealed = false;
+                            break;
+                        }
+                    }
+                    if (!mineRevealMakesGameLost) break;
+                }
+                
+                return initiallyNotWon && initialStateIsPlaying &&
+                       gameIsWonAfterRevealingAllNonMines && gameStateIsWon &&
+                       gameIsNotLost && mineRevealMakesGameLost;
+            });
+
+            return $1;`r`n        }
+
+        [Test]
+        public void LossRevealsAllMines_Property()
+        {
+            // Property 11: Loss Reveals All Mines
+            // For any game in lost state, all mine locations should be revealed and visible.
+            // Validates: Requirements 4.3
+
+            var property = Prop.ForAll<int, int, int>((rows, cols, mineCount) =>
+            {
+                // Constrain to reasonable board sizes (3x3 minimum, 8x8 maximum for performance)
+                var constrainedRows = Math.Max(3, Math.Min(8, Math.Abs(rows)));
+                var constrainedCols = Math.Max(3, Math.Min(8, Math.Abs(cols)));
+                
+                // Constrain mine count to valid range (1 to half the total cells)
+                var totalCells = constrainedRows * constrainedCols;
+                var maxMines = Math.Max(1, totalCells / 2);
+                var constrainedMineCount = Math.Max(1, Math.Min(maxMines, Math.Abs(mineCount)));
+                
+                var board = new Board(constrainedRows, constrainedCols);
+                
+                // Place mines and calculate adjacent counts
+                board.PlaceMines(constrainedMineCount);
+                board.CalculateAdjacentMineCounts();
+                
+                var gameModel = new GameModel(board);
+                
+                // Initially, no mines should be revealed
+                bool initiallyNoMinesRevealed = true;
+                for (int row = 0; row < constrainedRows; row++)
+                {
+                    for (int col = 0; col < constrainedCols; col++)
+                    {
+                        var cell = board[row, col];
+                        if (cell.HasMine && cell.IsRevealed)
+                        {
+                            initiallyNoMinesRevealed = false;
+                            break;
+                        }
+                    }
+                    if (!initiallyNoMinesRevealed) break;
+                }
+                
+                // Find a mine cell and reveal it to trigger loss
+                bool foundMineToReveal = false;
+                for (int row = 0; row < constrainedRows && !foundMineToReveal; row++)
+                {
+                    for (int col = 0; col < constrainedCols && !foundMineToReveal; col++)
+                    {
+                        var cell = board[row, col];
+                        if (cell.HasMine)
+                        {
+                            foundMineToReveal = true;
+                            
+                            // Reveal the mine cell directly
+                            cell.IsRevealed = true;
+                            
+                            // Update game state (should trigger loss and reveal all mines)
+                            gameModel.UpdateGameState();
+                            
+                            // Verify game is lost
+                            bool gameIsLost = gameModel.CurrentState == GameState.Lost;
+                            bool gameIsLostByMethod = gameModel.IsGameLost();
+                            
+                            // Verify all mines are now revealed
+                            bool allMinesRevealed = true;
+                            for (int r = 0; r < constrainedRows; r++)
+                            {
+                                for (int c = 0; c < constrainedCols; c++)
+                                {
+                                    var checkCell = board[r, c];
+                                    if (checkCell.HasMine && !checkCell.IsRevealed)
+                                    {
+                                        allMinesRevealed = false;
+                                        break;
+                                    }
+                                }
+                                if (!allMinesRevealed) break;
+                            }
+                            
+                            return initiallyNoMinesRevealed && gameIsLost && gameIsLostByMethod && allMinesRevealed;
+                        }
+                    }
+                }
+                
+                // If no mine cells found, the test is vacuously true
+                return !foundMineToReveal || initiallyNoMinesRevealed;
+            });
+
+            return $1;`r`n        }
+
+        [Test]
+        public void VictoryAutoFlagsMines_Property()
+        {
+            // Property 12: Victory Auto-Flags Mines
+            // For any won game, all unflagged mine cells should be automatically flagged.
+            // Validates: Requirements 4.4
+
+            var property = Prop.ForAll<int, int, int>((rows, cols, mineCount) =>
+            {
+                // Constrain to reasonable board sizes (3x3 minimum, 8x8 maximum for performance)
+                var constrainedRows = Math.Max(3, Math.Min(8, Math.Abs(rows)));
+                var constrainedCols = Math.Max(3, Math.Min(8, Math.Abs(cols)));
+                
+                // Constrain mine count to valid range (1 to half the total cells)
+                var totalCells = constrainedRows * constrainedCols;
+                var maxMines = Math.Max(1, totalCells / 2);
+                var constrainedMineCount = Math.Max(1, Math.Min(maxMines, Math.Abs(mineCount)));
+                
+                var board = new Board(constrainedRows, constrainedCols);
+                
+                // Place mines and calculate adjacent counts
+                board.PlaceMines(constrainedMineCount);
+                board.CalculateAdjacentMineCounts();
+                
+                var gameModel = new GameModel(board);
+                
+                // Initially, no mines should be flagged
+                bool initiallyNoMinesFlagged = true;
+                for (int row = 0; row < constrainedRows; row++)
+                {
+                    for (int col = 0; col < constrainedCols; col++)
+                    {
+                        var cell = board[row, col];
+                        if (cell.HasMine && cell.IsFlagged)
+                        {
+                            initiallyNoMinesFlagged = false;
+                            break;
+                        }
+                    }
+                    if (!initiallyNoMinesFlagged) break;
+                }
+                
+                // Manually flag some mines (but not all) to test partial flagging
+                int minesFlagged = 0;
+                int totalMines = 0;
+                for (int row = 0; row < constrainedRows; row++)
+                {
+                    for (int col = 0; col < constrainedCols; col++)
+                    {
+                        var cell = board[row, col];
+                        if (cell.HasMine)
+                        {
+                            totalMines++;
+                            // Flag every other mine (approximately half)
+                            if (minesFlagged < constrainedMineCount / 2)
+                            {
+                                cell.IsFlagged = true;
+                                minesFlagged++;
+                            }
+                        }
+                    }
+                }
+                
+                // Count unflagged mines before victory
+                int unflaggedMinesBeforeVictory = 0;
+                for (int row = 0; row < constrainedRows; row++)
+                {
+                    for (int col = 0; col < constrainedCols; col++)
+                    {
+                        var cell = board[row, col];
+                        if (cell.HasMine && !cell.IsFlagged)
+                        {
+                            unflaggedMinesBeforeVictory++;
+                        }
+                    }
+                }
+                
+                // Reveal all non-mine cells to trigger victory
+                for (int row = 0; row < constrainedRows; row++)
+                {
+                    for (int col = 0; col < constrainedCols; col++)
+                    {
+                        var cell = board[row, col];
+                        if (!cell.HasMine)
+                        {
+                            cell.IsRevealed = true;
+                        }
+                    }
+                }
+                
+                // Update game state (should trigger victory and auto-flag remaining mines)
+                gameModel.UpdateGameState();
+                
+                // Verify game is won
+                bool gameIsWon = gameModel.CurrentState == GameState.Won;
+                bool gameIsWonByMethod = gameModel.IsGameWon();
+                
+                // Verify all mines are now flagged
+                bool allMinesFlagged = true;
+                int totalFlaggedMines = 0;
+                for (int row = 0; row < constrainedRows; row++)
+                {
+                    for (int col = 0; col < constrainedCols; col++)
+                    {
+                        var cell = board[row, col];
+                        if (cell.HasMine)
+                        {
+                            if (!cell.IsFlagged)
+                            {
+                                allMinesFlagged = false;
+                            }
+                            else
+                            {
+                                totalFlaggedMines++;
+                            }
+                        }
+                    }
+                }
+                
+                // Verify the count of flagged mines equals total mines
+                bool correctFlagCount = totalFlaggedMines == totalMines;
+                
+                return initiallyNoMinesFlagged && unflaggedMinesBeforeVictory > 0 &&
+                       gameIsWon && gameIsWonByMethod && allMinesFlagged && correctFlagCount;
+            });
+
+            return $1;`r`n        }
+
+        [Test]
+        public void GameCompletionPreventsActions_Property()
+        {
+            // Property 13: Game Completion Prevents Actions
+            // For any completed game (won or lost), user click actions should be ignored 
+            // and have no effect on the board state.
+            // Validates: Requirements 4.5
+
+            var property = Prop.ForAll<int, int, int>((rows, cols, mineCount) =>
+            {
+                // Constrain to reasonable board sizes (3x3 minimum, 8x8 maximum for performance)
+                var constrainedRows = Math.Max(3, Math.Min(8, Math.Abs(rows)));
+                var constrainedCols = Math.Max(3, Math.Min(8, Math.Abs(cols)));
+                
+                // Constrain mine count to valid range (1 to half the total cells)
+                var totalCells = constrainedRows * constrainedCols;
+                var maxMines = Math.Max(1, totalCells / 2);
+                var constrainedMineCount = Math.Max(1, Math.Min(maxMines, Math.Abs(mineCount)));
+                
+                var board = new Board(constrainedRows, constrainedCols);
+                
+                // Place mines and calculate adjacent counts
+                board.PlaceMines(constrainedMineCount);
+                board.CalculateAdjacentMineCounts();
+                
+                var gameModel = new GameModel(board);
+                
+                // Test both win and loss scenarios
+                bool testWinScenario = true;
+                bool testLossScenario = true;
+                
+                // Test Win Scenario: Reveal all non-mine cells to trigger victory
+                var boardCopy1 = new Board(constrainedRows, constrainedCols);
+                boardCopy1.PlaceMines(constrainedMineCount);
+                boardCopy1.CalculateAdjacentMineCounts();
+                var gameModel1 = new GameModel(boardCopy1);
+                
+                // Copy mine positions from original board
+                for (int row = 0; row < constrainedRows; row++)
+                {
+                    for (int col = 0; col < constrainedCols; col++)
+                    {
+                        boardCopy1[row, col].HasMine = board[row, col].HasMine;
+                        boardCopy1[row, col].AdjacentMineCount = board[row, col].AdjacentMineCount;
+                    }
+                }
+                
+                // Reveal all non-mine cells to trigger victory
+                for (int row = 0; row < constrainedRows; row++)
+                {
+                    for (int col = 0; col < constrainedCols; col++)
+                    {
+                        var cell = boardCopy1[row, col];
+                        if (!cell.HasMine)
+                        {
+                            cell.IsRevealed = true;
+                        }
+                    }
+                }
+                
+                gameModel1.UpdateGameState();
+                
+                if (gameModel1.CurrentState == GameState.Won)
+                {
+                    // Find an unrevealed, unflagged cell to test action prevention
+                    bool foundCellToTest = false;
+                    for (int row = 0; row < constrainedRows && !foundCellToTest; row++)
+                    {
+                        for (int col = 0; col < constrainedCols && !foundCellToTest; col++)
+                        {
+                            var cell = boardCopy1[row, col];
+                            if (!cell.IsRevealed && !cell.IsFlagged)
+                            {
+                                foundCellToTest = true;
+                                
+                                // Capture state before attempting actions
+                                bool wasRevealed = cell.IsRevealed;
+                                bool wasFlagged = cell.IsFlagged;
+                                
+                                // Attempt to reveal cell (should fail)
+                                bool canReveal = gameModel1.CanRevealCell(row, col);
+                                bool revealResult = gameModel1.RevealCell(row, col);
+                                
+                                // Attempt to flag cell (should fail)
+                                bool canFlag = gameModel1.CanFlagCell(row, col);
+                                bool flagResult = gameModel1.ToggleFlag(row, col);
+                                
+                                // Verify state unchanged
+                                bool revealedUnchanged = cell.IsRevealed == wasRevealed;
+                                bool flaggedUnchanged = cell.IsFlagged == wasFlagged;
+                                
+                                testWinScenario = !canReveal && !revealResult && !canFlag && !flagResult &&
+                                                revealedUnchanged && flaggedUnchanged;
+                            }
+                        }
+                    }
+                    
+                    if (!foundCellToTest)
+                    {
+                        testWinScenario = true; // No cells to test, vacuously true
+                    }
+                }
+                else
+                {
+                    testWinScenario = false; // Failed to create win scenario
+                }
+                
+                // Test Loss Scenario: Reveal a mine to trigger loss
+                var boardCopy2 = new Board(constrainedRows, constrainedCols);
+                boardCopy2.PlaceMines(constrainedMineCount);
+                boardCopy2.CalculateAdjacentMineCounts();
+                var gameModel2 = new GameModel(boardCopy2);
+                
+                // Copy mine positions from original board
+                for (int row = 0; row < constrainedRows; row++)
+                {
+                    for (int col = 0; col < constrainedCols; col++)
+                    {
+                        boardCopy2[row, col].HasMine = board[row, col].HasMine;
+                        boardCopy2[row, col].AdjacentMineCount = board[row, col].AdjacentMineCount;
+                    }
+                }
+                
+                // Find and reveal a mine to trigger loss
+                bool foundMineToReveal = false;
+                for (int row = 0; row < constrainedRows && !foundMineToReveal; row++)
+                {
+                    for (int col = 0; col < constrainedCols && !foundMineToReveal; col++)
+                    {
+                        var cell = boardCopy2[row, col];
+                        if (cell.HasMine)
+                        {
+                            foundMineToReveal = true;
+                            cell.IsRevealed = true;
+                            gameModel2.UpdateGameState();
+                            
+                            if (gameModel2.CurrentState == GameState.Lost)
+                            {
+                                // Find an unrevealed, unflagged cell to test action prevention
+                                bool foundCellToTest = false;
+                                for (int r = 0; r < constrainedRows && !foundCellToTest; r++)
+                                {
+                                    for (int c = 0; c < constrainedCols && !foundCellToTest; c++)
+                                    {
+                                        var testCell = boardCopy2[r, c];
+                                        if (!testCell.IsRevealed && !testCell.IsFlagged)
+                                        {
+                                            foundCellToTest = true;
+                                            
+                                            // Capture state before attempting actions
+                                            bool wasRevealed = testCell.IsRevealed;
+                                            bool wasFlagged = testCell.IsFlagged;
+                                            
+                                            // Attempt to reveal cell (should fail)
+                                            bool canReveal = gameModel2.CanRevealCell(r, c);
+                                            bool revealResult = gameModel2.RevealCell(r, c);
+                                            
+                                            // Attempt to flag cell (should fail)
+                                            bool canFlag = gameModel2.CanFlagCell(r, c);
+                                            bool flagResult = gameModel2.ToggleFlag(r, c);
+                                            
+                                            // Verify state unchanged
+                                            bool revealedUnchanged = testCell.IsRevealed == wasRevealed;
+                                            bool flaggedUnchanged = testCell.IsFlagged == wasFlagged;
+                                            
+                                            testLossScenario = !canReveal && !revealResult && !canFlag && !flagResult &&
+                                                             revealedUnchanged && flaggedUnchanged;
+                                        }
+                                    }
+                                }
+                                
+                                if (!foundCellToTest)
+                                {
+                                    testLossScenario = true; // No cells to test, vacuously true
+                                }
+                            }
+                            else
+                            {
+                                testLossScenario = false; // Failed to create loss scenario
+                            }
+                        }
+                    }
+                }
+                
+                if (!foundMineToReveal)
+                {
+                    testLossScenario = true; // No mines to reveal, vacuously true
+                }
+                
+                return testWinScenario && testLossScenario;
+            });
+
+            return $1;`r`n        }
+    }
+}
+

@@ -1,0 +1,201 @@
+using FsCheck;
+using FsCheck.NUnit;
+using NUnit.Framework;
+using Minesweeper.Models;
+
+namespace Minesweeper.Tests
+{
+    /// <summary>
+    /// Property-based tests for board dimensions
+    /// Feature: minesweeper-game, Property 1: Board Dimensions Match Configuration
+    /// </summary>
+    [TestFixture]
+    public class BoardDimensionsPropertyTests
+    {
+        [Test]
+        public void PredefinedDifficultyLevels_HaveCorrectDimensions()
+        {
+            // Test the predefined difficulty levels match their specifications
+            // Validates: Requirements 1.5, 1.6, 1.7
+
+            // Beginner: 9x9 with 10 mines
+            var beginnerBoard = new Board(DifficultyLevel.Beginner);
+            Assert.That(beginnerBoard.Rows, Is.EqualTo(9));
+            Assert.That(beginnerBoard.Cols, Is.EqualTo(9));
+            // Note: Mine count is set during PlaceMines call, not during board construction
+
+            // Intermediate: 16x16 with 40 mines  
+            var intermediateBoard = new Board(DifficultyLevel.Intermediate);
+            Assert.That(intermediateBoard.Rows, Is.EqualTo(16));
+            Assert.That(intermediateBoard.Cols, Is.EqualTo(16));
+
+            // Expert: 30x16 with 99 mines
+            var expertBoard = new Board(DifficultyLevel.Expert);
+            Assert.That(expertBoard.Rows, Is.EqualTo(30));
+            Assert.That(expertBoard.Cols, Is.EqualTo(16));
+        }
+
+        [Test]
+        public void DifficultyLevels_HaveCorrectMineCountSpecifications()
+        {
+            // Test that difficulty level configurations have correct mine counts
+            // Validates: Requirements 1.5, 1.6, 1.7
+
+            // Beginner: 9x9 with 10 mines
+            Assert.That(DifficultyLevel.Beginner.MineCount, Is.EqualTo(10));
+            Assert.That(DifficultyLevel.Beginner.Rows, Is.EqualTo(9));
+            Assert.That(DifficultyLevel.Beginner.Cols, Is.EqualTo(9));
+
+            // Intermediate: 16x16 with 40 mines  
+            Assert.That(DifficultyLevel.Intermediate.MineCount, Is.EqualTo(40));
+            Assert.That(DifficultyLevel.Intermediate.Rows, Is.EqualTo(16));
+            Assert.That(DifficultyLevel.Intermediate.Cols, Is.EqualTo(16));
+
+            // Expert: 30x16 with 99 mines
+            Assert.That(DifficultyLevel.Expert.MineCount, Is.EqualTo(99));
+            Assert.That(DifficultyLevel.Expert.Rows, Is.EqualTo(30));
+            Assert.That(DifficultyLevel.Expert.Cols, Is.EqualTo(16));
+        }
+
+        [Property]
+        public bool BoardDimensionsMatchConfiguration_Property(int rows, int cols)
+        {
+            // Property 1: Board Dimensions Match Configuration
+            // For any difficulty configuration, creating a new game board should result 
+            // in a board with exactly the specified rows and columns.
+            // Validates: Requirements 1.1
+
+            // Constrain to reasonable board sizes (3x3 minimum, 50x50 maximum)
+            var constrainedRows = Math.Max(3, Math.Min(50, Math.Abs(rows)));
+            var constrainedCols = Math.Max(3, Math.Min(50, Math.Abs(cols)));
+            
+            var difficulty = new DifficultyLevel(constrainedRows, constrainedCols, 1, "Test");
+            var board = new Board(difficulty);
+            
+            return board.Rows == constrainedRows && board.Cols == constrainedCols;
+        }
+
+        [Property]
+        public bool ExactMineCountPlacement_Property(int rows, int cols, int mineCount)
+        {
+            // Property 2: Exact Mine Count Placement
+            // For any mine count specification, mine placement should result in exactly 
+            // that number of mines on the board, with no duplicates.
+            // Validates: Requirements 1.2, 1.3
+
+            // Constrain to reasonable board sizes (3x3 minimum, 10x10 maximum for performance)
+            var constrainedRows = Math.Max(3, Math.Min(10, Math.Abs(rows) + 3));
+            var constrainedCols = Math.Max(3, Math.Min(10, Math.Abs(cols) + 3));
+            
+            // Constrain mine count to valid range (1 to total cells - 9 for safe first click area)
+            var totalCells = constrainedRows * constrainedCols;
+            var maxMines = Math.Max(1, totalCells - 9); // Reserve 9 cells for safe first click
+            var constrainedMineCount = Math.Max(1, Math.Min(maxMines, Math.Abs(mineCount) + 1));
+            
+            var board = new Board(constrainedRows, constrainedCols);
+            
+            // Place mines with a first click position to test safe area
+            int firstClickRow = constrainedRows / 2;
+            int firstClickCol = constrainedCols / 2;
+            board.PlaceMines(constrainedMineCount, firstClickRow, firstClickCol);
+            
+            // Count actual mines placed
+            int actualMineCount = 0;
+            for (int row = 0; row < constrainedRows; row++)
+            {
+                for (int col = 0; col < constrainedCols; col++)
+                {
+                    if (board[row, col].HasMine)
+                    {
+                        actualMineCount++;
+                    }
+                }
+            }
+            
+            // Verify exact mine count (should be exactly what we requested)
+            bool correctMineCount = actualMineCount == constrainedMineCount;
+            
+            // Verify no mine in first click position or its neighbors (safe area)
+            bool safeFirstClick = true;
+            for (int dr = -1; dr <= 1; dr++)
+            {
+                for (int dc = -1; dc <= 1; dc++)
+                {
+                    int checkRow = firstClickRow + dr;
+                    int checkCol = firstClickCol + dc;
+                    if (board.IsValidCoordinate(checkRow, checkCol))
+                    {
+                        if (board[checkRow, checkCol].HasMine)
+                        {
+                            safeFirstClick = false;
+                            break;
+                        }
+                    }
+                }
+                if (!safeFirstClick) break;
+            }
+            
+            return correctMineCount && safeFirstClick;
+        }
+
+        [Property]
+        public bool AdjacentMineCountAccuracy_Property(int rows, int cols, int mineCount)
+        {
+            // Property 3: Adjacent Mine Count Accuracy
+            // For any non-mine cell, the calculated adjacent mine count should equal 
+            // the actual number of mines in the 8 surrounding cells.
+            // Validates: Requirements 1.4
+
+            // Constrain to reasonable board sizes (3x3 minimum, 8x8 maximum for performance)
+            var constrainedRows = Math.Max(3, Math.Min(8, Math.Abs(rows) + 3));
+            var constrainedCols = Math.Max(3, Math.Min(8, Math.Abs(cols) + 3));
+            
+            // Constrain mine count to valid range (1 to half the total cells)
+            var totalCells = constrainedRows * constrainedCols;
+            var maxMines = Math.Max(1, totalCells / 2);
+            var constrainedMineCount = Math.Max(1, Math.Min(maxMines, Math.Abs(mineCount) + 1));
+            
+            var board = new Board(constrainedRows, constrainedCols);
+            
+            // Place mines without first click restriction for this test
+            board.PlaceMines(constrainedMineCount);
+            
+            // Calculate adjacent mine counts
+            board.CalculateAdjacentMineCounts();
+            
+            // Verify adjacent mine count accuracy for all non-mine cells
+            bool allCountsAccurate = true;
+            for (int row = 0; row < constrainedRows; row++)
+            {
+                for (int col = 0; col < constrainedCols; col++)
+                {
+                    var cell = board[row, col];
+                    if (!cell.HasMine)
+                    {
+                        // Manually count adjacent mines
+                        int expectedCount = 0;
+                        var adjacentCells = board.GetAdjacentCells(row, col);
+                        foreach (var (adjRow, adjCol) in adjacentCells)
+                        {
+                            if (board[adjRow, adjCol].HasMine)
+                            {
+                                expectedCount++;
+                            }
+                        }
+                        
+                        // Verify calculated count matches expected count
+                        if (cell.AdjacentMineCount != expectedCount)
+                        {
+                            allCountsAccurate = false;
+                            break;
+                        }
+                    }
+                }
+                if (!allCountsAccurate) break;
+            }
+            
+            return allCountsAccurate;
+        }
+    }
+}
+

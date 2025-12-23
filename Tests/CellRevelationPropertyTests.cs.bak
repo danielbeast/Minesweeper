@@ -1,0 +1,317 @@
+using FsCheck;
+using FsCheck.NUnit;
+using NUnit.Framework;
+using Minesweeper.Models;
+using System;
+
+namespace Minesweeper.Tests
+{
+    /// <summary>
+    /// Property-based tests for cell revelation functionality
+    /// Feature: minesweeper-game, Property 5: Mine Revelation Triggers Loss
+    /// </summary>
+    [TestFixture]
+    public class CellRevelationPropertyTests
+    {
+        [Test]
+        public void MineRevelationTriggersLoss_Property()
+        {
+            // Property 5: Mine Revelation Triggers Loss
+            // For any cell containing a mine, revealing that cell should immediately 
+            // change the game state to lost.
+            // Validates: Requirements 2.2, 4.1
+
+            var property = Prop.ForAll<int, int, int>((rows, cols, mineCount) =>
+            {
+                // Constrain to reasonable board sizes (3x3 minimum, 8x8 maximum for performance)
+                var constrainedRows = Math.Max(3, Math.Min(8, Math.Abs(rows)));
+                var constrainedCols = Math.Max(3, Math.Min(8, Math.Abs(cols)));
+                
+                // Constrain mine count to valid range (1 to half the total cells)
+                var totalCells = constrainedRows * constrainedCols;
+                var maxMines = Math.Max(1, totalCells / 2);
+                var constrainedMineCount = Math.Max(1, Math.Min(maxMines, Math.Abs(mineCount)));
+                
+                var board = new Board(constrainedRows, constrainedCols);
+                
+                // Place mines without first click restriction for this test
+                board.PlaceMines(constrainedMineCount);
+                
+                // Find a cell with a mine
+                bool foundMineCell = false;
+                bool mineRevelationWorks = true;
+                
+                for (int row = 0; row < constrainedRows && !foundMineCell; row++)
+                {
+                    for (int col = 0; col < constrainedCols && !foundMineCell; col++)
+                    {
+                        if (board[row, col].HasMine)
+                        {
+                            foundMineCell = true;
+                            
+                            // Verify that we can detect this would reveal a mine
+                            bool wouldRevealMine = board.WouldRevealMine(row, col);
+                            
+                            // Verify that the cell can be revealed initially
+                            bool canReveal = board.CanRevealCell(row, col);
+                            
+                            // Reveal the mine cell
+                            bool revealed = board.RevealCell(row, col);
+                            
+                            // Verify the cell is now revealed
+                            bool isRevealed = board[row, col].IsRevealed;
+                            
+                            mineRevelationWorks = wouldRevealMine && canReveal && revealed && isRevealed;
+                        }
+                    }
+                }
+                
+                // If no mine cells found, the test is vacuously true
+                return !foundMineCell || mineRevelationWorks;
+            });
+
+            return $1;`r`n        }
+
+        [Test]
+        public void FloodFillCompleteness_Property()
+        {
+            // Property 6: Flood-Fill Completeness
+            // For any empty cell (adjacent mine count = 0), revealing it should automatically 
+            // reveal all connected empty cells until numbered cells or board boundaries are reached.
+            // Validates: Requirements 2.3
+
+            // Create a simple test case: 3x3 board with no mines
+            var board = new Board(3, 3);
+            
+            // Don't place any mines, so all cells should be empty (adjacent count = 0)
+            board.CalculateAdjacentMineCounts();
+            
+            // Verify all cells have adjacent mine count = 0
+            for (int row = 0; row < 3; row++)
+            {
+                for (int col = 0; col < 3; col++)
+                {
+                    Assert.That(board[row, col].AdjacentMineCount, Is.EqualTo(0), 
+                        $"Cell ({row},{col}) should have adjacent count 0");
+                    Assert.That(board[row, col].HasMine, Is.False, 
+                        $"Cell ({row},{col}) should not have a mine");
+                }
+            }
+            
+            // Reveal the center cell (1,1) with flood-fill
+            bool revealed = board.RevealCellWithFloodFill(1, 1);
+            Assert.That(revealed, Is.True, "RevealCellWithFloodFill should return true");
+            
+            // All cells should now be revealed due to flood-fill
+            bool allRevealed = true;
+            for (int row = 0; row < 3; row++)
+            {
+                for (int col = 0; col < 3; col++)
+                {
+                    if (!board[row, col].IsRevealed)
+                    {
+                        allRevealed = false;
+                        Console.WriteLine($"Cell ({row},{col}) not revealed. HasMine: {board[row, col].HasMine}, AdjacentCount: {board[row, col].AdjacentMineCount}");
+                    }
+                }
+            }
+            
+            Assert.That(allRevealed, Is.True, "All cells should be revealed when there are no mines and flood-fill is used");
+        }
+
+        /// <summary>
+        /// Helper method to find all connected empty cells using breadth-first search
+        /// </summary>
+        private HashSet<(int, int)> GetConnectedEmptyCells(Board board, int startRow, int startCol)
+        {
+            var connectedCells = new HashSet<(int, int)>();
+            var queue = new Queue<(int, int)>();
+            var visited = new HashSet<(int, int)>();
+            
+            queue.Enqueue((startRow, startCol));
+            visited.Add((startRow, startCol));
+            
+            while (queue.Count > 0)
+            {
+                var (row, col) = queue.Dequeue();
+                var cell = board[row, col];
+                
+                // Add this cell to connected cells
+                connectedCells.Add((row, col));
+                
+                // If this cell is empty (adjacent mine count = 0), explore its neighbors
+                if (cell.AdjacentMineCount == 0)
+                {
+                    var adjacentCells = board.GetAdjacentCells(row, col);
+                    foreach (var (adjRow, adjCol) in adjacentCells)
+                    {
+                        if (!visited.Contains((adjRow, adjCol)) && 
+                            !board[adjRow, adjCol].HasMine && 
+                            !board[adjRow, adjCol].IsFlagged)
+                        {
+                            visited.Add((adjRow, adjCol));
+                            queue.Enqueue((adjRow, adjCol));
+                        }
+                    }
+                }
+            }
+            
+            return connectedCells;
+        }
+
+        [Test]
+        public void CellRevelationIdempotence_Property()
+        {
+            // Property 4: Cell Revelation Idempotence
+            // For any revealed cell, additional click attempts should have no effect 
+            // on the cell state or game state.
+            // Validates: Requirements 2.5
+
+            var property = Prop.ForAll<int, int, int>((rows, cols, mineCount) =>
+            {
+                // Constrain to reasonable board sizes (3x3 minimum, 8x8 maximum for performance)
+                var constrainedRows = Math.Max(3, Math.Min(8, Math.Abs(rows)));
+                var constrainedCols = Math.Max(3, Math.Min(8, Math.Abs(cols)));
+                
+                // Constrain mine count to valid range (1 to half the total cells)
+                var totalCells = constrainedRows * constrainedCols;
+                var maxMines = Math.Max(1, totalCells / 2);
+                var constrainedMineCount = Math.Max(1, Math.Min(maxMines, Math.Abs(mineCount)));
+                
+                var board = new Board(constrainedRows, constrainedCols);
+                
+                // Place mines and calculate adjacent counts
+                board.PlaceMines(constrainedMineCount);
+                board.CalculateAdjacentMineCounts();
+                
+                // Find a non-mine cell to reveal
+                bool foundNonMineCell = false;
+                bool idempotenceWorks = true;
+                
+                for (int row = 0; row < constrainedRows && !foundNonMineCell; row++)
+                {
+                    for (int col = 0; col < constrainedCols && !foundNonMineCell; col++)
+                    {
+                        if (!board[row, col].HasMine)
+                        {
+                            foundNonMineCell = true;
+                            
+                            // First revelation should succeed
+                            bool firstReveal = board.RevealCell(row, col);
+                            bool isRevealedAfterFirst = board[row, col].IsRevealed;
+                            
+                            // Capture state after first reveal
+                            bool hasMineAfterFirst = board[row, col].HasMine;
+                            bool isFlaggedAfterFirst = board[row, col].IsFlagged;
+                            int adjacentCountAfterFirst = board[row, col].AdjacentMineCount;
+                            
+                            // Second revelation should fail (idempotent)
+                            bool secondReveal = board.RevealCell(row, col);
+                            bool isRevealedAfterSecond = board[row, col].IsRevealed;
+                            
+                            // State should be unchanged after second reveal
+                            bool hasMineAfterSecond = board[row, col].HasMine;
+                            bool isFlaggedAfterSecond = board[row, col].IsFlagged;
+                            int adjacentCountAfterSecond = board[row, col].AdjacentMineCount;
+                            
+                            // Third revelation should also fail (idempotent)
+                            bool thirdReveal = board.RevealCell(row, col);
+                            bool isRevealedAfterThird = board[row, col].IsRevealed;
+                            
+                            idempotenceWorks = firstReveal && isRevealedAfterFirst &&
+                                             !secondReveal && isRevealedAfterSecond &&
+                                             !thirdReveal && isRevealedAfterThird &&
+                                             hasMineAfterFirst == hasMineAfterSecond &&
+                                             isFlaggedAfterFirst == isFlaggedAfterSecond &&
+                                             adjacentCountAfterFirst == adjacentCountAfterSecond;
+                        }
+                    }
+                }
+                
+                // If no non-mine cells found, the test is vacuously true
+                return !foundNonMineCell || idempotenceWorks;
+            });
+
+            return $1;`r`n        }
+
+        [Test]
+        public void FlaggedCellProtection_Property()
+        {
+            // Property 7: Flagged Cell Protection
+            // For any flagged cell, left-click attempts should be ignored and 
+            // the cell should remain unrevealed.
+            // Validates: Requirements 2.6, 3.3
+
+            var property = Prop.ForAll<int, int, int>((rows, cols, mineCount) =>
+            {
+                // Constrain to reasonable board sizes (3x3 minimum, 8x8 maximum for performance)
+                var constrainedRows = Math.Max(3, Math.Min(8, Math.Abs(rows)));
+                var constrainedCols = Math.Max(3, Math.Min(8, Math.Abs(cols)));
+                
+                // Constrain mine count to valid range (1 to half the total cells)
+                var totalCells = constrainedRows * constrainedCols;
+                var maxMines = Math.Max(1, totalCells / 2);
+                var constrainedMineCount = Math.Max(1, Math.Min(maxMines, Math.Abs(mineCount)));
+                
+                var board = new Board(constrainedRows, constrainedCols);
+                
+                // Place mines and calculate adjacent counts
+                board.PlaceMines(constrainedMineCount);
+                board.CalculateAdjacentMineCounts();
+                
+                // Find an unrevealed cell to flag
+                bool foundUnrevealedCell = false;
+                bool flagProtectionWorks = true;
+                
+                for (int row = 0; row < constrainedRows && !foundUnrevealedCell; row++)
+                {
+                    for (int col = 0; col < constrainedCols && !foundUnrevealedCell; col++)
+                    {
+                        var cell = board[row, col];
+                        if (!cell.IsRevealed)
+                        {
+                            foundUnrevealedCell = true;
+                            
+                            // Flag the cell
+                            bool flagged = board.ToggleFlag(row, col);
+                            bool isFlaggedAfterToggle = board[row, col].IsFlagged;
+                            
+                            // Attempt to reveal the flagged cell (should fail)
+                            bool revealAttempt = board.RevealCell(row, col);
+                            bool isRevealedAfterAttempt = board[row, col].IsRevealed;
+                            bool isFlaggedAfterAttempt = board[row, col].IsFlagged;
+                            
+                            // Capture other properties that should remain unchanged
+                            bool hasMineAfterAttempt = board[row, col].HasMine;
+                            int adjacentCountAfterAttempt = board[row, col].AdjacentMineCount;
+                            
+                            // Multiple reveal attempts should also fail
+                            bool secondRevealAttempt = board.RevealCell(row, col);
+                            bool isRevealedAfterSecond = board[row, col].IsRevealed;
+                            bool isFlaggedAfterSecond = board[row, col].IsFlagged;
+                            
+                            // Unflag the cell
+                            bool unflagged = board.ToggleFlag(row, col);
+                            bool isFlaggedAfterUnflag = board[row, col].IsFlagged;
+                            
+                            // Now reveal should work
+                            bool revealAfterUnflag = board.RevealCell(row, col);
+                            bool isRevealedAfterUnflag = board[row, col].IsRevealed;
+                            
+                            flagProtectionWorks = flagged && isFlaggedAfterToggle &&
+                                                !revealAttempt && !isRevealedAfterAttempt && isFlaggedAfterAttempt &&
+                                                !secondRevealAttempt && !isRevealedAfterSecond && isFlaggedAfterSecond &&
+                                                unflagged && !isFlaggedAfterUnflag &&
+                                                revealAfterUnflag && isRevealedAfterUnflag;
+                        }
+                    }
+                }
+                
+                // If no unrevealed cells found, the test is vacuously true
+                return !foundUnrevealedCell || flagProtectionWorks;
+            });
+
+            return $1;`r`n        }
+    }
+}
+
